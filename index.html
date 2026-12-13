@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>線性代數視覺化｜矩陣變換・特徵值・SVD</title>
+<style>
+:root{--bg:#0e141b;--card:#18222e;--ink:#e8eef4;--mut:#97a7b8;--acc:#ffb347;--acc2:#4cc9f0;--acc3:#f72585;--ok:#7bf1a8;--line:#2a3a4c}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 4px;max-width:980px;margin:auto}h1{font-size:1.55rem;margin:.2em 0}.sub{color:var(--mut)}
+main{max-width:980px;margin:auto;padding:12px 16px 24px;display:grid;gap:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+h2{margin:.1em 0 .5em;font-size:1.15rem}
+canvas{width:100%;height:auto;background:#0a0f16;border:1px solid var(--line);border-radius:10px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0}
+label{color:var(--mut);font-size:.92rem}
+input[type=number]{background:#0a0f16;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:5.6em;font-size:1rem}
+input[type=range]{flex:1;min-width:100px}
+button{background:var(--acc);color:#1a1200;border:0;border-radius:9px;padding:9px 14px;font-size:.96rem;font-weight:600;cursor:pointer}
+button.alt{background:#243447;color:var(--ink)}button.sel{outline:2px solid var(--acc2)}
+.out{background:#0a0f16;border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,monospace;font-size:.92rem;min-height:2.6em}
+.note{color:var(--mut);font-size:.9rem}.warn{color:var(--acc)}
+.matrix{display:inline-grid;grid-template-columns:auto auto;gap:6px;padding:8px 12px;border-left:3px solid var(--mut);border-right:3px solid var(--mut);border-radius:6px}
+.entry{display:flex;align-items:center;gap:6px}
+@media(min-width:760px){.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}}
+footer{max-width:980px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:.88rem}
+</style>
+</head>
+<body>
+<header>
+<h1>線性代數視覺化</h1>
+<p class="sub">拖動 2×2 矩陣 A = [[a, b], [c, d]]，看網格、單位正方形與單位圓如何變形，讀出行列式、特徵值／特徵向量，並把 A 拆成 SVD 的三步：Vᵀ → Σ → U。</p>
+</header>
+<main>
+
+<section>
+<h2>① 矩陣與變換</h2>
+<div class="row" id="presets"></div>
+<div class="cols">
+<div>
+<div class="row"><span class="matrix" id="matrix-editor"></span></div>
+<div id="sliders"></div>
+<p class="note">圖例：灰＝原網格，藍＝變換後網格，橘＝單位正方形（面積 |det A|），粉紅＝單位圓變成的橢圓，綠／黃箭頭＝特徵向量方向（若為實特徵值）。座標為浮點近似。</p>
+</div>
+<canvas id="main-canvas" width="640" height="640"></canvas>
+</div>
+<div class="out" id="info-out"></div>
+</section>
+
+<section>
+<h2>② SVD：A = U Σ Vᵀ 三步分解</h2>
+<p class="note">任何實矩陣都能寫成「旋轉／鏡射（Vᵀ）→ 沿軸縮放（Σ，奇異值 σ₁ ≥ σ₂ ≥ 0）→ 旋轉／鏡射（U）」。點按步驟，看單位圓（粉紅）與網格逐步變形；最後一步應與上方 A 的變換完全相同。</p>
+<div class="row">
+<button type="button" class="alt svd-btn" data-step="0">原始</button>
+<button type="button" class="alt svd-btn" data-step="1">1. Vᵀ</button>
+<button type="button" class="alt svd-btn" data-step="2">2. ΣVᵀ</button>
+<button type="button" class="alt svd-btn" data-step="3">3. UΣVᵀ = A</button>
+</div>
+<canvas id="svd-canvas" width="640" height="640"></canvas>
+<div class="out" id="svd-out"></div>
+</section>
+
+</main>
+<footer>
+<p>免責聲明：教育用途。本頁數值以浮點運算計算並四捨五入顯示（特徵值、SVD 皆為數值近似）；僅供學習線性代數之用。</p>
+</footer>
+
+<script>
+"use strict";
+/* ---------- core math: matrices as [[a,b],[c,d]] ---------- */
+function det(M){return M[0][0]*M[1][1]-M[0][1]*M[1][0];}
+function trace(M){return M[0][0]+M[1][1];}
+function applyMatrix(M,v){return[M[0][0]*v[0]+M[0][1]*v[1],M[1][0]*v[0]+M[1][1]*v[1]];}
+function matMul(A,B){return[
+  [A[0][0]*B[0][0]+A[0][1]*B[1][0],A[0][0]*B[0][1]+A[0][1]*B[1][1]],
+  [A[1][0]*B[0][0]+A[1][1]*B[1][0],A[1][0]*B[0][1]+A[1][1]*B[1][1]]];}
+function transpose(M){return[[M[0][0],M[1][0]],[M[0][1],M[1][1]]];}
+function inverse(M){const d=det(M);if(Math.abs(d)<1e-12)return null;
+  return[[M[1][1]/d,-M[0][1]/d],[-M[1][0]/d,M[0][0]/d]];}
+function rank(M){
+  const norm=Math.hypot(M[0][0],M[0][1],M[1][0],M[1][1]);
+  if(norm<1e-12)return 0;
+  return Math.abs(det(M))>1e-10*norm*norm?2:1;
+}
+function eigenvalues(M){
+  const tr=trace(M),d=det(M),disc=tr*tr-4*d;
+  if(disc>=0){const s=Math.sqrt(disc);
+    return{type:"real",discriminant:disc,
+      values:[{re:(tr+s)/2,im:0},{re:(tr-s)/2,im:0}]};}
+  const s=Math.sqrt(-disc)/2;
+  return{type:"complex",discriminant:disc,
+    values:[{re:tr/2,im:s},{re:tr/2,im:-s}],
+    modulus:Math.sqrt(d),angle:Math.atan2(s,tr/2)};
+}
+function normalize(v){const n=Math.hypot(v[0],v[1]);
+  return n<1e-14?null:[v[0]/n,v[1]/n];}
+function eigenvectorFor(M,lam){
+  const a=M[0][0],b=M[0][1],c=M[1][0],d=M[1][1];
+  const cand1=[b,lam-a],cand2=[lam-d,c];
+  const n1=Math.hypot(cand1[0],cand1[1]),n2=Math.hypot(cand2[0],cand2[1]);
+  if(Math.max(n1,n2)<1e-12)return null;      /* A = lam*I: every vector qualifies */
+  return normalize(n1>=n2?cand1:cand2);
+}
+function eigen(M){
+  const ev=eigenvalues(M);
+  if(ev.type==="complex")
+    return{type:"complex",values:ev.values,vectors:null,
+      modulus:ev.modulus,angle:ev.angle,discriminant:ev.discriminant,
+      interpretation:"特徵值為共軛複數，沒有實特徵向量：變換在適當基底下是「旋轉 "+(ev.angle*180/Math.PI).toFixed(1)+"° 再縮放 "+ev.modulus.toFixed(3)+" 倍」（模長 √det A）。每個向量都被轉離原方向。"};
+  const[l1,l2]=[ev.values[0].re,ev.values[1].re];
+  const repeated=Math.abs(l1-l2)<1e-10;
+  let v1=eigenvectorFor(M,l1),v2=eigenvectorFor(M,l2);
+  let defective=false,scalar=false;
+  if(v1===null&&v2===null){scalar=true;v1=[1,0];v2=[0,1];}
+  else if(repeated){
+    /* one eigen-direction only (unless scalar matrix) */
+    defective=true;v2=null;if(v1===null)v1=v2;
+  }
+  return{type:"real",values:ev.values,vectors:[v1,v2],
+    repeated:repeated,defective:defective,scalar:scalar,
+    discriminant:ev.discriminant,
+    interpretation:scalar?"A = λI：每個向量都是特徵向量（均勻縮放）。":
+      defective?"重根特徵值但只有一個特徵方向（defective，不可對角化，如剪切變換）。":
+      "兩個實特徵方向：沿特徵向量只縮放、不轉向。"};
+}
+function svd(M){
+  /* via eigendecomposition of symmetric A^T A */
+  const AtA=matMul(transpose(M),M);
+  const p=AtA[0][0],q=AtA[0][1],r=AtA[1][1];
+  const tr=p+r,disc=Math.sqrt(Math.max(0,(p-r)*(p-r)+4*q*q));
+  const l1=Math.max(0,(tr+disc)/2),l2=Math.max(0,(tr-disc)/2);
+  const s1=Math.sqrt(l1),s2=Math.sqrt(l2);
+  let v1;
+  if(Math.abs(q)>1e-14)v1=normalize([q,l1-p])||normalize([l1-r,q]);
+  else v1=p>=r?[1,0]:[0,1];
+  if(!v1)v1=[1,0];
+  const v2=[-v1[1],v1[0]];                    /* V is a rotation (det +1) */
+  const V=[[v1[0],v2[0]],[v1[1],v2[1]]];      /* columns v1,v2 */
+  let u1,u2;
+  if(s1>1e-12){const Av=applyMatrix(M,v1);u1=[Av[0]/s1,Av[1]/s1];}
+  else u1=[1,0];
+  if(s2>1e-12){const Av=applyMatrix(M,v2);u2=[Av[0]/s2,Av[1]/s2];}
+  else u2=[-u1[1],u1[0]];                     /* complete orthonormal basis */
+  const U=[[u1[0],u2[0]],[u1[1],u2[1]]];
+  const Sigma=[[s1,0],[0,s2]];
+  return{U:U,Sigma:Sigma,V:V,singularValues:[s1,s2]};
+}
+function stepMatrix(M,step){
+  const{U,Sigma,V}=svd(M);
+  if(step===0)return[[1,0],[0,1]];
+  if(step===1)return transpose(V);
+  if(step===2)return matMul(Sigma,transpose(V));
+  return matMul(U,matMul(Sigma,transpose(V)));
+}
+const PRESETS={
+  "恆等":[[1,0],[0,1]],
+  "旋轉 45°":[[Math.SQRT1_2,-Math.SQRT1_2],[Math.SQRT1_2,Math.SQRT1_2]],
+  "剪切":[[1,1],[0,1]],
+  "鏡射（x 軸）":[[1,0],[0,-1]],
+  "投影到 x 軸":[[1,0],[0,0]],
+  "縮放 (2, 0.5)":[[2,0],[0,0.5]],
+  "奇異（秩 1）":[[1,2],[2,4]],
+  "旋轉+縮放":[[0,-2],[2,0]],
+  "鞍點型":[[2,0],[0,-1]]
+};
+function fmt(x){if(Math.abs(x)<5e-13)x=0;return (Math.round(x*1000)/1000).toString();}
+function fmtMat(M){return"[["+fmt(M[0][0])+", "+fmt(M[0][1])+"], ["+fmt(M[1][0])+", "+fmt(M[1][1])+"]]";}
+function fmtVec(v){return v?"("+fmt(v[0])+", "+fmt(v[1])+")":"—";}
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const state={M:[[1.4,0.6],[0.2,1.1]],svdStep:3};
+const ENTRIES=[["a",0,0],["b",0,1],["c",1,0],["d",1,1]];
+function buildEditor(){
+  const ed=$("matrix-editor"),sl=$("sliders");
+  ed.innerHTML="";sl.innerHTML="";
+  for(const[name,i,j]of ENTRIES){
+    const wrap=document.createElement("span");wrap.className="entry";
+    wrap.innerHTML="<label>"+name+' <input type="number" step="0.1" id="in-'+name+'"></label>';
+    ed.appendChild(wrap);
+    const row=document.createElement("div");row.className="row";
+    row.innerHTML="<label>"+name+'</label><input type="range" min="-3" max="3" step="0.05" id="rg-'+name+'" aria-label="'+name+' 滑桿">';
+    sl.appendChild(row);
+    const inp=wrap.querySelector("input"),rng=row.querySelector("input");
+    inp.addEventListener("input",()=>{const v=parseFloat(inp.value);
+      if(isFinite(v)){state.M[i][j]=v;rng.value=Math.max(-3,Math.min(3,v));render();}});
+    rng.addEventListener("input",()=>{state.M[i][j]=parseFloat(rng.value);inp.value=rng.value;render();});
+  }
+  const pr=$("presets");pr.innerHTML="";
+  Object.keys(PRESETS).forEach(name=>{
+    const b=document.createElement("button");b.type="button";b.className="alt";b.textContent=name;
+    b.addEventListener("click",()=>setMatrix(PRESETS[name]));
+    pr.appendChild(b);});
+}
+function syncEditor(){
+  for(const[name,i,j]of ENTRIES){
+    $("in-"+name).value=Math.round(state.M[i][j]*1000)/1000;
+    $("rg-"+name).value=Math.max(-3,Math.min(3,state.M[i][j]));}
+}
+function setMatrix(M){state.M=[[M[0][0],M[0][1]],[M[1][0],M[1][1]]];syncEditor();render();return state.M;}
+function ctx2d(cv){try{return cv.getContext("2d");}catch(e){return null;}}
+function drawTransform(cv,M,showEigen){
+  const ctx=ctx2d(cv);if(!ctx)return;
+  const W=cv.width,H=cv.height,scale=W/9,cx=W/2,cy=H/2;
+  const X=v=>cx+v[0]*scale,Y=v=>cy-v[1]*scale;
+  ctx.clearRect(0,0,W,H);
+  /* original grid */
+  ctx.strokeStyle="#22303f";ctx.lineWidth=1;
+  for(let i=-4;i<=4;i++){
+    ctx.beginPath();ctx.moveTo(X([i,-4.5]),Y([i,-4.5]));ctx.lineTo(X([i,4.5]),Y([i,4.5]));ctx.stroke();
+    ctx.beginPath();ctx.moveTo(X([-4.5,i]),Y([-4.5,i]));ctx.lineTo(X([4.5,i]),Y([4.5,i]));ctx.stroke();}
+  /* transformed grid */
+  ctx.strokeStyle="rgba(76,201,240,.55)";ctx.lineWidth=1.2;
+  for(let i=-4;i<=4;i++){
+    let p1=applyMatrix(M,[i,-4.5]),p2=applyMatrix(M,[i,4.5]);
+    ctx.beginPath();ctx.moveTo(X(p1),Y(p1));ctx.lineTo(X(p2),Y(p2));ctx.stroke();
+    p1=applyMatrix(M,[-4.5,i]);p2=applyMatrix(M,[4.5,i]);
+    ctx.beginPath();ctx.moveTo(X(p1),Y(p1));ctx.lineTo(X(p2),Y(p2));ctx.stroke();}
+  /* axes */
+  ctx.strokeStyle="#5b6b7d";ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(0,cy);ctx.lineTo(W,cy);ctx.moveTo(cx,0);ctx.lineTo(cx,H);ctx.stroke();
+  /* unit circle -> ellipse */
+  ctx.strokeStyle="#f72585";ctx.lineWidth=2.4;ctx.beginPath();
+  for(let i=0;i<=128;i++){const t=i/128*2*Math.PI;
+    const p=applyMatrix(M,[Math.cos(t),Math.sin(t)]);
+    if(i===0)ctx.moveTo(X(p),Y(p));else ctx.lineTo(X(p),Y(p));}
+  ctx.stroke();
+  ctx.strokeStyle="rgba(247,37,133,.35)";ctx.lineWidth=1.2;ctx.beginPath();
+  ctx.arc(cx,cy,scale,0,7);ctx.stroke();
+  /* unit square */
+  const sq=[[0,0],[1,0],[1,1],[0,1]].map(v=>applyMatrix(M,v));
+  ctx.fillStyle="rgba(255,179,71,.30)";ctx.strokeStyle="#ffb347";ctx.lineWidth=2;
+  ctx.beginPath();sq.forEach((p,i)=>i===0?ctx.moveTo(X(p),Y(p)):ctx.lineTo(X(p),Y(p)));
+  ctx.closePath();ctx.fill();ctx.stroke();
+  /* basis vectors */
+  function arrow(v,color,label){const p=v;
+    ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(X(p),Y(p));ctx.stroke();
+    ctx.beginPath();ctx.arc(X(p),Y(p),4.5,0,7);ctx.fill();
+    ctx.font="bold 15px system-ui";ctx.fillText(label,X(p)+8,Y(p)-8);}
+  arrow(applyMatrix(M,[1,0]),"#ffb347","A·e₁");
+  arrow(applyMatrix(M,[0,1]),"#4cc9f0","A·e₂");
+  if(showEigen){
+    const e=eigen(M);
+    if(e.type==="real"){
+      const colors=["#7bf1a8","#ffe066"];
+      e.vectors.forEach((v,i)=>{if(!v)return;
+        ctx.strokeStyle=colors[i];ctx.lineWidth=2;ctx.setLineDash([7,5]);
+        ctx.beginPath();
+        ctx.moveTo(X([-3*v[0],-3*v[1]]),Y([-3*v[0],-3*v[1]]));
+        ctx.lineTo(X([3*v[0],3*v[1]]),Y([3*v[0],3*v[1]]));
+        ctx.stroke();ctx.setLineDash([]);
+        ctx.fillStyle=colors[i];ctx.font="bold 14px system-ui";
+        ctx.fillText("v"+(i+1)+" (λ="+fmt(e.values[i].re)+")",X([2.2*v[0],2.2*v[1]])+6,Y([2.2*v[0],2.2*v[1]])-6);});
+    }
+  }
+}
+function render(){
+  const M=state.M,d=det(M),e=eigen(M),s=svd(M),inv=inverse(M);
+  drawTransform($("main-canvas"),M,true);
+  drawTransform($("svd-canvas"),stepMatrix(M,state.svdStep),false);
+  document.querySelectorAll(".svd-btn").forEach(b=>
+    b.classList.toggle("sel",+b.dataset.step===state.svdStep));
+  let eigTxt;
+  if(e.type==="complex")
+    eigTxt="特徵值 λ = "+fmt(e.values[0].re)+" ± "+fmt(Math.abs(e.values[0].im))+"i（共軛複數）\n"+e.interpretation;
+  else eigTxt="特徵值 λ₁ = "+fmt(e.values[0].re)+"，λ₂ = "+fmt(e.values[1].re)+
+    "\n特徵向量 v₁ = "+fmtVec(e.vectors[0])+"，v₂ = "+fmtVec(e.vectors[1])+"\n"+e.interpretation;
+  $("info-out").textContent=
+    "A = "+fmtMat(M)+"\n"+
+    "det A = "+fmt(d)+"（面積縮放 |det| = "+fmt(Math.abs(d))+
+      (d<0?"，方向翻轉（鏡射成分）":d===0?"，面積壓成 0":"，方向保持")+"）\n"+
+    "trace A = "+fmt(trace(M))+"，rank A = "+rank(M)+"\n"+
+    eigTxt+"\n"+
+    (inv?"A⁻¹ = "+fmtMat(inv):"A 不可逆（det = 0，奇異矩陣）：平面被壓到一條線或一點。");
+  const stepNames=["原始（單位矩陣）","Vᵀ：旋轉／鏡射到奇異向量基底","ΣVᵀ：再沿軸以 σ₁、σ₂ 縮放","UΣVᵀ = A：最後旋轉／鏡射到位"];
+  $("svd-out").textContent=
+    "目前步驟 "+state.svdStep+"："+stepNames[state.svdStep]+"\n"+
+    "U = "+fmtMat(s.U)+"\nΣ = "+fmtMat(s.Sigma)+"（σ₁ = "+fmt(s.singularValues[0])+"，σ₂ = "+fmt(s.singularValues[1])+"）\n"+
+    "V = "+fmtMat(s.V)+"\n"+
+    "驗證：UΣVᵀ = "+fmtMat(matMul(s.U,matMul(s.Sigma,transpose(s.V))))+"（應等於 A）\n"+
+    "σ₁·σ₂ = "+fmt(s.singularValues[0]*s.singularValues[1])+" = |det A|；σ₂ = 0 表示秩不足（奇異）。";
+}
+document.querySelectorAll(".svd-btn").forEach(b=>
+  b.addEventListener("click",()=>{state.svdStep=+b.dataset.step;render();}));
+buildEditor();
+setMatrix(state.M);
+
+window.__app={state:state,det:det,trace:trace,applyMatrix:applyMatrix,matMul:matMul,
+  transpose:transpose,inverse:inverse,rank:rank,eigenvalues:eigenvalues,eigen:eigen,
+  eigenvectorFor:eigenvectorFor,svd:svd,stepMatrix:stepMatrix,PRESETS:PRESETS,
+  setMatrix:setMatrix,render:render};
+</script>
+</body>
+</html>
